@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"reflect"
@@ -79,8 +80,12 @@ type JWTConfig struct {
 	UnusedKeyPositions map[string][]token.Pos `hcl:",unusedKeyPositions" yaml:"-"`
 }
 
-func ParseConfig(configFile string, configFormat string, daemonModeFlag bool, daemonModeFlagName string) (*Config, error) {
-	if configFile == "" || !configFileExists(configFile) || configFileEmpty(configFile) {
+func ParseConfig(configFile string, configFormat string, configFileSet bool, daemonModeFlag bool, daemonModeFlagName string) (*Config, error) {
+	if err := validateConfigFormat(configFormat); err != nil {
+		return nil, err
+	}
+
+	if configFile == "" || (!configFileSet && isMissingOrEmptyConfigFile(configFile)) {
 		helperConfig, err := loadConfigFromEnv()
 		if err != nil {
 			return nil, fmt.Errorf("failed to load configuration from environment: %w", err)
@@ -142,14 +147,11 @@ func (c *Config) ValidateConfig(log logrus.FieldLogger) error {
 		return errors.New("must specify renew_signal when using pid_file_name")
 	}
 
-	x509Enabled, err := validateX509Config(c)
-	if err != nil {
+	if err := c.validateX509Config(); err != nil {
 		return err
 	}
 
-	jwtBundleEnabled, jwtSVIDsEnabled := validateJWTConfig(c)
-
-	if !x509Enabled && !jwtBundleEnabled && !jwtSVIDsEnabled {
+	if !c.x509Enabled() && !c.jwtEnabled() {
 		return errors.New("at least one of the sets ('svid_file_name', 'svid_key_file_name', 'svid_bundle_file_name'), 'jwt_svids', or 'jwt_bundle_file_name' must be fully specified")
 	}
 
@@ -205,8 +207,7 @@ func NewSidecarConfig(config *Config, log logrus.FieldLogger) *sidecar.Config {
 		RenewSignal:  config.RenewSignal,
 	}
 
-	x509Enabled := config.SVIDFileName != "" && config.SVIDKeyFileName != "" && config.SVIDBundleFileName != ""
-	if x509Enabled {
+	if config.x509Enabled() {
 		sidecarConfig.X509 = sidecar.X509Config{
 			Enabled: true,
 			Disk: disk.NewX509(disk.X509Config{
@@ -224,8 +225,7 @@ func NewSidecarConfig(config *Config, log logrus.FieldLogger) *sidecar.Config {
 		}
 	}
 
-	jwtBundleEnabled, jwtSVIDsEnabled := validateJWTConfig(config)
-	if jwtBundleEnabled || jwtSVIDsEnabled {
+	if config.jwtEnabled() {
 		sidecarConfig.JWT = sidecar.JWTConfig{
 			Enabled: true,
 			Disk: disk.NewJWT(disk.JWTConfig{
@@ -251,8 +251,15 @@ func NewSidecarConfig(config *Config, log logrus.FieldLogger) *sidecar.Config {
 
 // parseConfigFile parses a file into a Config struct.
 func parseConfigFile(file string, configFormat string) (*Config, error) {
-	if !configFileExists(file) {
-		return nil, fmt.Errorf("configuration file does not exist: %s", file)
+	info, err := os.Stat(file)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("configuration file does not exist: %s", file)
+		}
+		return nil, fmt.Errorf("stat configuration file %q: %w", file, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("configuration path is a directory: %s", file)
 	}
 
 	configFormat = strings.ToLower(strings.TrimSpace(configFormat))
@@ -281,7 +288,14 @@ func parseStructuredConfigFile(file string) (*Config, error) {
 	config := new(Config)
 	decoder := yaml.NewDecoder(bytes.NewReader(dat))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(config); err != nil {
+	if err := decoder.Decode(config); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return nil, errors.New("configuration file contains multiple YAML documents")
+		}
 		return nil, err
 	}
 
@@ -318,14 +332,24 @@ func parseHCLFileAndApplyEnv(file string) (*Config, error) {
 
 // applyEnvOverrides applies environment-based config on top of the parsed file config.
 func applyEnvOverrides(config *Config) error {
+	environment, keys, err := environmentOverrides()
+	if err != nil {
+		return err
+	}
+
 	if err := env.ParseWithOptions(config, env.Options{
-		Prefix: envPrefix,
+		Environment: environment,
+		Prefix:      envPrefix,
 		FuncMap: map[reflect.Type]env.ParserFunc{
 			reflect.TypeOf([]JWTConfig{}): parseJWTSVIDsEnv,
 			reflect.TypeOf(FileMode(0)):   parseFileModeEnv,
 		},
 	}); err != nil {
-		return err
+		return fmt.Errorf("invalid environment configuration: %w", err)
+	}
+	if len(keys) > 0 {
+		slices.Sort(keys)
+		logrus.WithField("system", "spiffe-helper").Debugf("environment configuration overrides: %s", strings.Join(keys, ", "))
 	}
 	return nil
 }
@@ -352,18 +376,29 @@ func (c *Config) parseConfigFlagOverrides(daemonModeFlag bool, daemonModeFlagNam
 	}
 }
 
-func configFileExists(file string) bool {
-	if file == "" {
+func isMissingOrEmptyConfigFile(file string) bool {
+	info, err := os.Stat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil || info.IsDir() {
 		return false
 	}
+	if info.Size() == 0 {
+		return true
+	}
 
-	_, err := os.Stat(file)
-	return err == nil
+	dat, err := os.ReadFile(file)
+	return err == nil && len(bytes.TrimSpace(dat)) == 0
 }
 
-func configFileEmpty(file string) bool {
-	info, err := os.Stat(file)
-	return err == nil && info.Size() == 0
+func validateConfigFormat(configFormat string) error {
+	switch strings.ToLower(strings.TrimSpace(configFormat)) {
+	case configFormatAuto, configFormatHCL, configFormatJSON, configFormatYAML:
+		return nil
+	default:
+		return fmt.Errorf("invalid config format %q (valid values: auto, hcl, json, yaml)", configFormat)
+	}
 }
 
 func detectConfigFormat(file string) string {
@@ -395,19 +430,21 @@ func (c *Config) checkForUnknownConfig() error {
 	return nil
 }
 
-func validateX509Config(c *Config) (bool, error) {
+func (c *Config) validateX509Config() error {
 	x509EmptyCount := countEmpty(c.SVIDFileName, c.SVIDBundleFileName, c.SVIDKeyFileName)
 	if x509EmptyCount != 0 && x509EmptyCount != 3 {
-		return false, errors.New("all or none of 'svid_file_name', 'svid_key_file_name', 'svid_bundle_file_name' must be specified")
+		return errors.New("all or none of 'svid_file_name', 'svid_key_file_name', 'svid_bundle_file_name' must be specified")
 	}
 
-	return x509EmptyCount == 0, nil
+	return nil
 }
 
-func validateJWTConfig(c *Config) (bool, bool) {
-	jwtBundleEmptyCount := countEmpty(c.JWTBundleFileName)
+func (c *Config) x509Enabled() bool {
+	return c.SVIDFileName != "" && c.SVIDKeyFileName != "" && c.SVIDBundleFileName != ""
+}
 
-	return jwtBundleEmptyCount == 0, len(c.JWTSVIDs) > 0
+func (c *Config) jwtEnabled() bool {
+	return c.JWTBundleFileName != "" || len(c.JWTSVIDs) > 0
 }
 
 func countEmpty(configs ...string) int {

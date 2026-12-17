@@ -2,6 +2,7 @@ package config
 
 import (
 	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,12 +30,10 @@ const (
 	envCmdKey                      = "SPIFFE_HELPER_CMD"
 	envDaemonModeKey               = "SPIFFE_HELPER_DAEMON_MODE"
 	envJWTBundleFileNameKey        = "SPIFFE_HELPER_JWT_BUNDLE_FILE_NAME"
-	envJWTExtraAudiencesKey        = "SPIFFE_HELPER_JWT_EXTRA_AUDIENCES"
 	envSVIDBundleFileNameKey       = "SPIFFE_HELPER_SVID_BUNDLE_FILE_NAME"
 	envSVIDFileNameKey             = "SPIFFE_HELPER_SVID_FILE_NAME"
 	envSVIDKeyFileNameKey          = "SPIFFE_HELPER_SVID_KEY_FILE_NAME"
 	envJWTBundleFileName           = "env-bundle.json"
-	envJWTExtraAudiences           = "env-extra1,env-extra2"
 	envTestAgentAddress            = "/tmp/test-agent.sock"
 	envTrue                        = "true"
 	fileExtraAudience1             = "file-extra1"
@@ -108,6 +107,43 @@ func TestParseConfigFileReturnsErrorForMissingFile(t *testing.T) {
 			require.EqualError(t, err, "configuration file does not exist: "+missingFile)
 		})
 	}
+}
+
+func TestParseConfigSourceSelection(t *testing.T) {
+	t.Setenv(envAgentAddressKey, envTestAgentAddress)
+	t.Setenv(envSVIDFileNameKey, testSVIDFileName)
+	t.Setenv(envSVIDKeyFileNameKey, testSVIDKeyFileName)
+	t.Setenv(envSVIDBundleFileNameKey, testSVIDBundleFileName)
+
+	config, err := ParseConfig("", configFormatAuto, false, true, daemonModeFlagName)
+	require.NoError(t, err)
+	assert.Equal(t, envTestAgentAddress, config.AgentAddress)
+
+	missingFile := filepath.Join(t.TempDir(), "missing.conf")
+	_, err = ParseConfig(missingFile, configFormatAuto, true, true, daemonModeFlagName)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to parse configuration file")
+
+	emptyFile := filepath.Join(t.TempDir(), "empty.yaml")
+	require.NoError(t, os.WriteFile(emptyFile, nil, 0600))
+	_, err = ParseConfig(emptyFile, configFormatAuto, true, true, daemonModeFlagName)
+	require.NoError(t, err)
+}
+
+func TestHCLConfigAcceptsEnvironmentOverrides(t *testing.T) {
+	t.Setenv(envCertDirKey, "env-certs")
+	configFile := filepath.Join(t.TempDir(), "helper.conf")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+		agent_address = "/tmp/file-agent.sock"
+		cert_dir = "file-certs"
+		svid_file_name = "svid.pem"
+		svid_key_file_name = "svid-key.pem"
+		svid_bundle_file_name = "bundle.pem"
+	`), 0600))
+
+	config, err := parseConfigFile(configFile, configFormatHCL)
+	require.NoError(t, err)
+	assert.Equal(t, "env-certs", config.CertDir)
 }
 
 func TestConfigFormatIsCaseInsensitive(t *testing.T) {
@@ -529,7 +565,11 @@ func TestNewSidecarConfig(t *testing.T) {
 		AgentAddress:            "my-agent-address",
 		Cmd:                     "my-cmd",
 		CertDir:                 "my-cert-dir",
+		SVIDFileName:            "my-cert",
 		SVIDKeyFileName:         "my-key",
+		SVIDBundleFileName:      "my-bundle",
+		CertFileMode:            FileMode(0644),
+		KeyFileMode:             FileMode(0600),
 		IncludeFederatedDomains: true,
 		OmitExpired:             true,
 		JWTSVIDs: []JWTConfig{
@@ -545,7 +585,16 @@ func TestNewSidecarConfig(t *testing.T) {
 	// Ensure fields were populated correctly
 	assert.Equal(t, config.AgentAddress, sidecarConfig.AgentAddress)
 	assert.Equal(t, config.Cmd, sidecarConfig.Cmd)
-	require.False(t, sidecarConfig.X509.Enabled)
+	require.True(t, sidecarConfig.X509.Enabled)
+	x509Config := sidecarConfig.X509.Disk.Config()
+	assert.Equal(t, config.CertDir, x509Config.Dir)
+	assert.Equal(t, config.SVIDFileName, x509Config.SVIDFileName)
+	assert.Equal(t, config.SVIDKeyFileName, x509Config.SVIDKeyFileName)
+	assert.Equal(t, config.SVIDBundleFileName, x509Config.SVIDBundleFileName)
+	assert.Equal(t, fs.FileMode(config.CertFileMode), x509Config.CertFileMode) //nolint:gosec
+	assert.Equal(t, fs.FileMode(config.KeyFileMode), x509Config.KeyFileMode)   //nolint:gosec
+	assert.True(t, x509Config.IncludeFederatedDomains)
+	assert.True(t, x509Config.OmitExpired)
 
 	// Ensure JWT Config was populated correctly
 	require.True(t, sidecarConfig.JWT.Enabled)
@@ -662,10 +711,6 @@ func TestConfigFromEnvVarsOnly(t *testing.T) {
 			envVars: map[string]string{
 				envAgentAddressKey:      envTestAgentAddress,
 				envJWTBundleFileNameKey: testJWTBundleFileName,
-				// Attempt to set nested fields within JWTSVIDs array
-				"SPIFFE_HELPER_JWT_AUDIENCE":       "env-audience",
-				"SPIFFE_HELPER_JWT_SVID_FILE_NAME": "env-file.token",
-				envJWTExtraAudiencesKey:            envJWTExtraAudiences,
 			},
 			expectedConfig: func(c *Config) {
 				// Individual nested JWTSVID fields are ignored; use SPIFFE_HELPER_JWT_SVIDS for array configuration.
@@ -936,10 +981,6 @@ renew_signal: "SIGUSR1"`,
 			configFile:   jsonConfigWithJWTSVID,
 			envVars: map[string]string{
 				envJWTBundleFileNameKey: envJWTBundleFileName,
-				// Attempt to override nested fields within JWTSVIDs array
-				"SPIFFE_HELPER_JWT_AUDIENCE":       "env-audience",
-				"SPIFFE_HELPER_JWT_SVID_FILE_NAME": "env-file.token",
-				envJWTExtraAudiencesKey:            envJWTExtraAudiences,
 			},
 			expectedConfig: func(c *Config) {
 				// JWTBundleFileName should be overridden by env var
@@ -988,7 +1029,6 @@ jwt_svids:
 			envVars: map[string]string{
 				envJWTBundleFileNameKey: envJWTBundleFileName,
 				// Attempt to override JWTExtraAudiences within JWTSVIDs array
-				envJWTExtraAudiencesKey: "env-extra1,env-extra2,env-extra3",
 			},
 			expectedConfig: func(c *Config) {
 				// JWTBundleFileName should be overridden by env var

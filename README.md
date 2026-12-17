@@ -9,13 +9,13 @@ The SPIFFE Helper is a simple utility for fetching X.509 SVID certificates from 
 ## Usage
 `$ spiffe-helper -config <config_file> [-config-format <format>]`
 
-`<config_file>`: file path to the configuration file. If not specified, the default value `helper.conf` is assumed. If the file does not exist or is empty, configuration will be loaded from environment variables.
+`<config_file>`: file path to the configuration file. If not specified, the default value `helper.conf` is assumed. If the default file does not exist or is empty, configuration will be loaded from environment variables. An explicitly provided file path must exist.
 
 CLI options:
 
  | Flag name                       | Description                                                         |
  |---------------------------------|---------------------------------------------------------------------|
- | `-config`                       | Path to the configuration file (default: `helper.conf`). If the file does not exist, configuration will be loaded from environment variables. |
+ | `-config`                       | Path to the configuration file (default: `helper.conf`). If the default file does not exist or is empty, configuration will be loaded from environment variables. |
  | `-config-format`                | Configuration format: `hcl`, `json`, `yaml`, or `auto` (default: `auto`). Format is automatically detected from file extension when set to `auto`. |
  | `-help`                         | Print interactive help                                              |
  | `-daemon-mode={true\|false}`    | Boolean true or false. Overrides `daemon_mode` in the config file.  |
@@ -25,7 +25,7 @@ CLI options:
 
 The configuration file can be in HCL, JSON, or YAML format. The format is automatically detected from the file extension (`.conf` for HCL, `.json` for JSON, `.yaml` or `.yml` for YAML), or can be explicitly specified using the `-config-format` flag.
 
-If the configuration file is not specified, does not exist, or is empty, all configuration can be provided via environment variables (see [Environment Variables](#environment-variables) section below).
+If the default configuration file is not specified, does not exist, or is empty, all configuration can be provided via environment variables (see [Environment Variables](#environment-variables) section below). An explicitly supplied missing path is an error.
 
 The following configurations are available:
 
@@ -76,7 +76,7 @@ When using `auto` format (the default), the format is determined by the file ext
 - `.yaml` or `.yml` files are parsed as YAML
 - files without a recognized extension are parsed as HCL for backward compatibility
 
-If the configuration file is not specified, does not exist, or is empty, the configuration will be loaded entirely from environment variables (see [Environment Variables](#environment-variables) section below).
+If the default configuration file is not specified, does not exist, or is empty, the configuration will be loaded entirely from environment variables (see [Environment Variables](#environment-variables) section below). An explicitly supplied missing path is an error.
 
 ### Environment Variables
 
@@ -87,7 +87,7 @@ For example:
 - `svid_file_name` → `SPIFFE_HELPER_SVID_FILE_NAME`
 - `jwt_bundle_file_name` → `SPIFFE_HELPER_JWT_BUNDLE_FILE_NAME`
 
-Environment variables override values from the configuration file. If a configuration file is provided, environment variables will override matching fields. If no configuration file is specified or the file does not exist, the entire configuration can be provided via environment variables.
+Environment variables override values from the configuration file. If a configuration file is provided, environment variables will override matching fields. If the default configuration file is not specified or does not exist, the entire configuration can be provided via environment variables. Unknown `SPIFFE_HELPER_` variables and invalid values are rejected.
 
  | Configuration                 | Environment Variable                         |
  |-------------------------------|----------------------------------------------|
@@ -363,8 +363,8 @@ export SPIFFE_HELPER_SVID_FILE_NAME="svid.pem"
 export SPIFFE_HELPER_SVID_KEY_FILE_NAME="svid_key.pem"
 export SPIFFE_HELPER_SVID_BUNDLE_FILE_NAME="svid_bundle.pem"
 export SPIFFE_HELPER_JWT_BUNDLE_FILE_NAME="bundle.json"
-export SPIFFE_HELPER_CERT_FILE_MODE="292"
-export SPIFFE_HELPER_KEY_FILE_MODE="292"
+export SPIFFE_HELPER_CERT_FILE_MODE="0644"
+export SPIFFE_HELPER_KEY_FILE_MODE="0600"
 export SPIFFE_HELPER_JWT_BUNDLE_FILE_MODE="292"
 export SPIFFE_HELPER_JWT_SVID_FILE_MODE="292"
 

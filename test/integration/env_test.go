@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +88,7 @@ func TestEnvironmentConfiguration(t *testing.T) {
 				return
 			}
 			if tt.expectTimeout {
-				require.Error(t, result.Err)
+				require.ErrorIs(t, result.Err, context.DeadlineExceeded)
 				require.NotContains(t, output, "failed to parse configuration")
 				require.NotContains(t, output, "invalid configuration")
 				return

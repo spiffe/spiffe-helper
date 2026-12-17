@@ -27,6 +27,10 @@ func main() {
 	configFormat := flag.String("config-format", "auto", "Configuration format: hcl, json, yaml, or auto (default: auto)")
 	daemonModeFlag := flag.Bool(daemonModeFlagName, true, "Toggle running as a daemon to rotate X.509/JWT or just fetch and exit")
 	flag.Parse()
+	configFileSet := false
+	flag.Visit(func(f *flag.Flag) {
+		configFileSet = configFileSet || f.Name == "config"
+	})
 
 	if *versionFlag {
 		fmt.Println(version.Version())
@@ -35,9 +39,7 @@ func main() {
 
 	log := logrus.WithField("system", "spiffe-helper")
 
-	log.Infof("Using configuration file: %q", *configFile)
-
-	helperConfig, err := config.ParseConfig(*configFile, *configFormat, *daemonModeFlag, daemonModeFlagName)
+	helperConfig, err := config.ParseConfig(*configFile, *configFormat, configFileSet, *daemonModeFlag, daemonModeFlagName)
 	if err != nil {
 		log.WithError(err).Errorf("failed to parse configuration")
 		os.Exit(1)
@@ -47,12 +49,11 @@ func main() {
 	if helperConfig.LogLevel != "" {
 		level, err := logrus.ParseLevel(helperConfig.LogLevel)
 		if err != nil {
-			log.WithError(err).Errorf("invalid log level in config: %s", helperConfig.LogLevel)
+			log.WithError(err).Errorf("invalid log level %q (valid values: panic, fatal, error, warn, info, debug, trace)", helperConfig.LogLevel)
 			os.Exit(1)
 		}
 
 		logrus.SetLevel(level)
-		log = logrus.WithField("system", "spiffe-helper") // Recreate logger with new level
 	}
 
 	if err := helperConfig.ValidateConfig(log); err != nil {
