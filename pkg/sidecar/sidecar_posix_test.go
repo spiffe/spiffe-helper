@@ -260,9 +260,7 @@ func TestSidecar_TestCmdRunsLongRunning(t *testing.T) {
 	// It takes a moment for the test process to start up. We don't currently
 	// send a channel event for this, so we'll just busy-wait for the process
 	for {
-		s.sidecar.mu.Lock()
-		running := s.sidecar.processRunning
-		s.sidecar.mu.Unlock()
+		running, _ := s.processStatus()
 		if running {
 			break
 		}
@@ -271,8 +269,8 @@ func TestSidecar_TestCmdRunsLongRunning(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	require.True(t, s.sidecar.processRunning)
-	firstPid := s.sidecar.process.Pid
+	running, firstPid := s.processStatus()
+	require.True(t, running)
 
 	// There should be no signal sent to the test helper on the first iteration
 	select {
@@ -298,7 +296,8 @@ func TestSidecar_TestCmdRunsLongRunning(t *testing.T) {
 		s.MockUpdateX509Certificate(ctx, t, svid)
 
 		// Command is still running
-		require.True(t, s.sidecar.processRunning)
+		running, _ := s.processStatus()
+		require.True(t, running)
 
 		// On the second or later iteration, we should have received a signal
 		// from the test helper. No signal is delivered on the first iteration
@@ -320,13 +319,14 @@ func TestSidecar_TestCmdRunsLongRunning(t *testing.T) {
 		}
 
 		// Command started and is still running
-		require.True(t, s.sidecar.processRunning)
+		running, currentPID := s.processStatus()
+		require.True(t, running)
 
 		if firstPid == -1 {
-			firstPid = s.sidecar.process.Pid
+			firstPid = currentPID
 		} else {
 			// Pid does not change between iterations
-			require.Equal(t, firstPid, s.sidecar.process.Pid)
+			require.Equal(t, firstPid, currentPID)
 		}
 
 		// Ensure there's enough time between cert updates to be sure we don't
