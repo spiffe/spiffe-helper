@@ -515,6 +515,14 @@ func TestSidecar_RunDaemon(t *testing.T) {
 			bundles, err := util.LoadCertificates(svidBundleFile)
 			require.NoError(t, err)
 			require.Equal(t, testCase.bundle, bundles)
+
+			// Wait for the child process to exit before the test cleanup checks
+			// processRunning. Windows can take longer than Unix to reap echo.
+			select {
+			case <-s.cmdExitChan:
+			case <-ctx.Done():
+				require.NoError(t, ctx.Err())
+			}
 		})
 	}
 }
