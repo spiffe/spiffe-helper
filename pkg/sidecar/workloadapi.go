@@ -95,7 +95,7 @@ func (s *Sidecar) fetchAndWriteJWTBundle(ctx context.Context) error {
 func (s *Sidecar) fetchAndWriteJWTSVIDs(ctx context.Context) error {
 	var errs []error
 	for _, jwtConfig := range s.config.JWT.SVIDs {
-		if err := s.fetchAndWriteJWTSVID(ctx, jwtConfig.JWTAudience, jwtConfig.JWTSVIDFileName); err != nil {
+		if err := s.fetchAndWriteJWTSVID(ctx, jwtConfig.JWTAudience, jwtConfig.JWTExtraAudiences, jwtConfig.JWTSVIDFileName); err != nil {
 			errs = append(errs, fmt.Errorf("unable to fetch JWT SVID for audience %q: %w", jwtConfig.JWTAudience, err))
 		}
 	}
@@ -103,14 +103,14 @@ func (s *Sidecar) fetchAndWriteJWTSVIDs(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (s *Sidecar) fetchAndWriteJWTSVID(ctx context.Context, audience, jwtSVIDFileName string) error {
+func (s *Sidecar) fetchAndWriteJWTSVID(ctx context.Context, audience string, extraAudiences []string, jwtSVIDFileName string) error {
 	var jwtSVIDs []*jwtsvid.SVID
 
 	// Retry PermissionDenied errors. We may get a few of these before the cert is minted
 	err := retry.OnError(backoff, func(err error) bool {
 		return status.Code(err) == codes.PermissionDenied
 	}, func() (err error) {
-		jwtSVIDs, err = s.jwtSource.FetchJWTSVIDs(ctx, jwtsvid.Params{Audience: audience})
+		jwtSVIDs, err = s.jwtSource.FetchJWTSVIDs(ctx, jwtsvid.Params{Audience: audience, ExtraAudiences: extraAudiences})
 		return err
 	})
 	if err != nil {
