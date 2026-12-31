@@ -6,18 +6,18 @@ require (
 	github.com/go-jose/go-jose/v3 v3.0.5
 	github.com/hashicorp/hcl v1.0.1-vault-7
 	github.com/sirupsen/logrus v1.10.2
-	github.com/spiffe/go-spiffe/v2 v2.9.0
+	github.com/spiffe/go-spiffe/v2 v2.11.0
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sys v0.51.0
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
 )
 
 require (
-	github.com/Microsoft/go-winio v0.6.2 // indirect
+	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.5 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
