@@ -223,7 +223,8 @@ func TestSidecar_TestCmdRuns(t *testing.T) {
 			// running.
 			if tc.expectTerminated {
 				// Sidecar monitor must agree it has exited
-				require.False(t, s.sidecar.processRunning)
+				running, _ := s.processStatus()
+				require.False(t, running)
 				if tc.expectSignalExit > 0 {
 					// Does this need to be in a separate
 					// abstraction with a build guard for
@@ -239,7 +240,8 @@ func TestSidecar_TestCmdRuns(t *testing.T) {
 				// running. Make sure you allow enough time for
 				// the launched process to keep running before
 				// the test ends.
-				require.True(t, s.sidecar.processRunning)
+				running, _ := s.processStatus()
+				require.True(t, running)
 			}
 
 			// The test file must have been created if expected
@@ -292,9 +294,7 @@ func TestSidecar_TestCmdRunsRelaunchShortlived(t *testing.T) {
 
 	var pid int
 	for range 3 {
-		if s.sidecar.process != nil {
-			pid = s.sidecar.process.Pid
-		}
+		_, pid = s.processStatus()
 
 		svid := newTestX509SVID(t, s.rootCA)
 		s.MockUpdateX509Certificate(ctx, t, svid)
@@ -306,8 +306,9 @@ func TestSidecar_TestCmdRunsRelaunchShortlived(t *testing.T) {
 		case <-s.cmdExitChan:
 		}
 
-		require.False(t, s.sidecar.processRunning)
-		require.NotEqual(t, pid, s.sidecar.process.Pid)
+		running, newPID := s.processStatus()
+		require.False(t, running)
+		require.NotEqual(t, pid, newPID)
 	}
 }
 

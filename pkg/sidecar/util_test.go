@@ -54,6 +54,16 @@ type sidecarTest struct {
 	pidFileSignalledChan chan pidFileSignalledResult
 }
 
+func (s *sidecarTest) processStatus() (bool, int) {
+	s.sidecar.mu.Lock()
+	defer s.sidecar.mu.Unlock()
+
+	if s.sidecar.process == nil {
+		return s.sidecar.processRunning, 0
+	}
+	return s.sidecar.processRunning, s.sidecar.process.Pid
+}
+
 // pidFileSignalledResult is used to send the outcome whenever an attempt is made
 // to signal pid_file_name. Mainly for test purposes.
 type pidFileSignalledResult struct {
@@ -131,13 +141,10 @@ func (s *sidecarTest) Close(t *testing.T) {
 	err := retry.OnError(retry.DefaultRetry, func(err error) bool {
 		return err != nil
 	}, func() (err error) {
-		s.sidecar.mu.Lock()
-		running := s.sidecar.processRunning
-		p := s.sidecar.process
-		s.sidecar.mu.Unlock()
+		running, pid := s.processStatus()
 
 		if running {
-			return fmt.Errorf("sidecar process %d still running at end of test", p.Pid)
+			return fmt.Errorf("sidecar process %d still running at end of test", pid)
 		}
 		return nil
 	})
